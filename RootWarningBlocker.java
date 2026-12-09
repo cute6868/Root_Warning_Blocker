@@ -1,6 +1,8 @@
 
 package com.example.rootwarningblocker;
 
+import android.app.Notification;
+import android.app.NotificationManager;
 import android.content.Intent;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
@@ -8,8 +10,6 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
-
-import java.lang.reflect.Method;
 
 public class RootWarningBlocker implements IXposedHookLoadPackage {
 
@@ -25,12 +25,13 @@ public class RootWarningBlocker implements IXposedHookLoadPackage {
             final XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
 
         // ==========================================
-        // 功能一：屏蔽 ColorOS Root 红色警告
+        // 功能一、三：SystemUI 相关功能
         // ==========================================
         if ("com.android.systemui".equals(lpparam.packageName)) {
 
             XposedBridge.log(TAG + ": SystemUI loaded");
 
+            // 功能一：屏蔽 ColorOS Root 红色警告
             try {
                 final String className =
                         "com.coloros.systemui.policy.highlight.HighlightController";
@@ -67,10 +68,97 @@ public class RootWarningBlocker implements IXposedHookLoadPackage {
                         }
                 );
 
-                XposedBridge.log(TAG + ": SystemUI hooks installed");
+                XposedBridge.log(TAG + ": Root warning hooks installed");
 
             } catch (Throwable t) {
-                XposedBridge.log(TAG + ": SystemUI hook FAILED");
+                XposedBridge.log(TAG + ": Root warning hook FAILED");
+                XposedBridge.log(t);
+            }
+
+            // 功能三：只屏蔽指定的开发者选项通知
+            try {
+                XposedHelpers.findAndHookMethod(
+                        NotificationManager.class,
+                        "notify",
+                        String.class,
+                        int.class,
+                        Notification.class,
+                        new XC_MethodHook() {
+
+                            @Override
+                            protected void beforeHookedMethod(MethodHookParam param) {
+                                try {
+                                    String tag = (String) param.args[0];
+                                    int id = (Integer) param.args[1];
+                                    Notification notification =
+                                            (Notification) param.args[2];
+
+                                    // 必须是 tag=null、通知 ID=1
+                                    if (tag != null || id != 1 || notification == null) {
+                                        return;
+                                    }
+
+                                    // 必须是 GEN 通知渠道
+                                    String channelId = notification.getChannelId();
+
+                                    if (!"GEN".equals(channelId)) {
+                                        return;
+                                    }
+
+                                    // 检查通知正文
+                                    if (notification.extras == null) {
+                                        return;
+                                    }
+
+                                    CharSequence title =
+                                            notification.extras.getCharSequence(
+                                                    Notification.EXTRA_TITLE
+                                            );
+
+                                    CharSequence content =
+                                            notification.extras.getCharSequence(
+                                                    Notification.EXTRA_TEXT
+                                            );
+
+                                    // 标题包含开发者选项和已开启
+                                    boolean titleMatches =
+                                            title != null
+                                                    && title.toString().contains("开发者选项")
+                                                    && title.toString().contains("已开启");
+
+                                    // 正文必须完全匹配
+                                    boolean contentMatches =
+                                            content != null
+                                                    && "存在系统异常、崩溃等风险，点击关闭"
+                                                    .contentEquals(content);
+
+                                    if (titleMatches && contentMatches) {
+                                        XposedBridge.log(
+                                                TAG + ": BLOCKED developer options notification"
+                                        );
+
+                                        // 阻止这条通知发送
+                                        param.setResult(null);
+                                    }
+
+                                } catch (Throwable t) {
+                                    XposedBridge.log(
+                                            TAG + ": Developer notification hook error"
+                                    );
+                                    XposedBridge.log(t);
+                                }
+                            }
+                        }
+                );
+
+                XposedBridge.log(
+                        TAG + ": Developer notification blocker installed"
+                );
+
+            } catch (Throwable t) {
+                XposedBridge.log(
+                        TAG + ": Developer notification hook FAILED"
+                );
                 XposedBridge.log(t);
             }
 
